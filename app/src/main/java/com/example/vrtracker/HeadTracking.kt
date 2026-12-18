@@ -79,4 +79,4 @@ class ImuSerial(private val ctx: Context, private val onQuat: (Quat) -> Unit) {
             return
         }
 
-        val conn = mgr.openDevice
+        val conn = mgr.openDevice(driver.device) ?: return
