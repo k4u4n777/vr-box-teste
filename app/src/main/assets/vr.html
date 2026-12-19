@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>VR com MPU6050</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0f1b2d;--fg:#eadfc8;--ac:#4fd1b8}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden}
+canvas{display:block;width:100%;height:100%}
+#intro{position:fixed;inset:0;display:flex;flex-direction:column;gap:10px;padding:16px 28px;background:var(--bg);overflow:auto}
+h1{margin:0;font-size:26px}
+p{margin:0;max-width:60ch;line-height:1.4;font-size:14px}
+label{display:flex;gap:10px;align-items:center;font-size:14px}
+select{font:inherit}
+button{align-self:flex-start;font:inherit;font-weight:600;padding:12px 22px;border:0;border-radius:6px;background:var(--ac);color:var(--bg)}
+#st{font-weight:600;color:var(--ac)}
+#dbg{position:fixed;left:0;right:0;bottom:6px;font:11px monospace;color:#fff;text-align:center;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="intro">
+<h1>VR com MPU6050</h1>
+<p>A cabeça é rastreada só pelo MPU6050, sem câmera e sem acelerômetro do celular. Mantenha a placa com os componentes para cima.</p>
+<label>Qual seta da placa aponta para a frente da VR Box?
+<select id="fa"><option value="0">X</option><option value="1">Y</option><option value="2">−X</option><option value="3">−Y</option></select></label>
+<label>Tamanho da imagem <input type="range" id="sz" min="55" max="100" value="95"></label>
+<label>Distorção da lente <input type="range" id="ds" min="0" max="50" value="25"></label>
+<label>Aproximar as imagens <input type="range" id="nr" min="0" max="25" value="15"></label>
+<p id="st"></p>
+<button id="cn">Conectar sensor</button>
+<button id="go">Entrar no VR</button>
+<p>Dentro do VR, olhe para a frente: ele se centraliza sozinho depois de 3 segundos. Toque duas vezes na tela para centralizar de novo.</p>
+</div>
+<canvas id="c"></canvas>
+<div id="dbg"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+var $=function(i){return document.getElementById(i)};
+var qs=null,last=0,dyaw=0,dpitch=0,drag=null,lt=0,n=0,yawOff=null,tiltInv=null,sz=0.95,near=0.15;
+var renderer,scene,camera,rt,qScene,qCam,dmat,Rk=new THREE.Quaternion();
+var CW=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2);
+var M=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().set(0,0,-1,0,-1,0,0,0,0,1,0,0,0,0,0,1));
+var qh=new THREE.Quaternion(),V=new THREE.Vector3();
+
+window.setQuat=function(w,x,y,z){qs=[w,x,y,z];last=performance.now()};
+function live(){return qs&&performance.now()-last<1000}
+
+function raw(){return qh.set(qs[1],qs[2],qs[3],qs[0]).premultiply(CW).multiply(Rk).multiply(M)}
+function calib(){
+  if(!live())return;
+  var qc=raw().clone(),e=new THREE.Euler().setFromQuaternion(qc,'YXZ');
+  yawOff=new THREE.Quaternion().setFromAxisAngle(V.set(0,1,0),e.y).invert();
+  tiltInv=yawOff.clone().multiply(qc).invert();
+}
+
+function build(){
+  renderer=new THREE.WebGLRenderer({canvas:$('c'),antialias:false});
+  renderer.setPixelRatio(1);renderer.setClearColor(0x000000,1);
+  rt=new THREE.WebGLRenderTarget(512,512,{minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter});
+  qCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);qScene=new THREE.Scene();
+  dmat=new THREE.ShaderMaterial({uniforms:{t:{value:rt.texture},k:{value:new THREE.Vector2(0.25,0.4)}},
+    vertexShader:'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',
+    fragmentShader:'varying vec2 u;uniform sampler2D t;uniform vec2 k;void main(){vec2 p=u*2.-1.;float r=dot(p,p);float f=(1.+k.x*r+k.y*r*r)/(1.+k.x+k.y);vec2 s=p*f;if(abs(s.x)>1.||abs(s.y)>1.){gl_FragColor=vec4(0.,0.,0.,1.);return;}gl_FragColor=texture2D(t,s*.5+.5);}'});
+  qScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),dmat));
+  scene=new THREE.Scene();scene.background=new THREE.Color(0x0f1b2d);
+  camera=new THREE.PerspectiveCamera(90,1,0.05,100);
+  camera.rotation.order='YXZ';camera.position.set(0,1.6,0);
+  scene.add(new THREE.GridHelper(40,40,0x4fd1b8,0x24405c));
+  var cols=[0xe76f51,0xf4a261,0xe9c46a,0x2a9d8f,0x4fd1b8,0x6a8dff,0xb388eb,0xef476f];
+  var edge=new THREE.LineBasicMaterial({color:0x0f1b2d});
+  function box(w,h,d,col,px,py,pz,ry){
+    var geo=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:col}));
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo),edge));
+    m.position.set(px,py,pz);m.rotation.y=ry||0;scene.add(m);
+  }
+  for(var i=0;i<16;i++){
+    var a=i/16*Math.PI*2,h=1+(i%3)*0.6;
+    box(i===0?2:1,i===0?3:h,i===0?2:1,i===0?0xffffff:cols[i%8],Math.sin(a)*6,h/2,-Math.cos(a)*6,-a);
+  }
+  for(var j=0;j<4;j++){
+    var b=j/4*Math.PI*2+0.4;
+    box(0.8,0.8,0.8,cols[(j*2+1)%8],Math.sin(b)*5,4.2,-Math.cos(b)*5,-b);
+  }
+  renderer.setSize(innerWidth,innerHeight,false);
+}
+addEventListener('resize',function(){if(renderer)renderer.setSize(innerWidth,innerHeight,false)});
+
+function frame(){
+  requestAnimationFrame(frame);
+  if(live()){
+    raw();if(yawOff)qh.premultiply(yawOff).multiply(tiltInv);
+    camera.quaternion.copy(qh);
+  }else camera.rotation.set(dpitch,dyaw,0);
+  if(++n%10===0){
+    var e=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ'),d=57.3;
+    $('dbg').textContent='cima '+(e.x*d).toFixed(0)+' giro '+(e.y*d).toFixed(0)+' incl '+(e.z*d).toFixed(0)+' | sensor '+(live()?'ok':'nao');
+  }
+  var w=innerWidth,h=innerHeight;
+  renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.setViewport(0,0,w,h);renderer.clear();
+  camera.aspect=1;camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+  [-1,1].forEach(function(s,i){
+    camera.translateX(s*0.032);
+    renderer.setScissorTest(false);renderer.setRenderTarget(rt);renderer.render(scene,camera);renderer.setRenderTarget(null);
+    var z=Math.min(w/2,h)*sz,nr=Math.max(0,Math.min(near,1-z/(w/2))),x0=w/2+(i?1:-1)*(w/4)*(1-nr)-z/2,y0=(h-z)/2;
+    renderer.setScissorTest(true);renderer.setViewport(x0,y0,z,z);renderer.setScissor(x0,y0,z,z);
+    renderer.render(qScene,qCam);
+    camera.translateX(-s*0.032);
+  });
+}
+
+addEventListener('pointerdown',function(e){
+  if(!renderer)return;
+  var t=Date.now();if(t-lt<350)calib();lt=t;drag=[e.clientX,e.clientY];
+});
+addEventListener('pointermove',function(e){
+  if(drag&&!live()){
+    dyaw-=(e.clientX-drag[0])*0.005;
+    dpitch=Math.max(-1.4,Math.min(1.4,dpitch-(e.clientY-drag[1])*0.005));
+    drag=[e.clientX,e.clientY];
+  }
+});
+addEventListener('pointerup',function(){drag=null});
+
+$('cn').onclick=function(){if(window.Android)Android.connect()};
+setInterval(function(){
+  if(renderer)return;
+  $('st').textContent='Sensor: '+(live()?'recebendo dados':'sem dados')+(window.Android?'':' (abra esta página dentro do app VRTracker)');
+},500);
+$('go').onclick=function(){
+  Rk.setFromAxisAngle(V.set(0,0,1),(+$('fa').value)*Math.PI/2);
+  sz=$('sz').value/100;near=$('nr').value/100;
+  $('intro').style.display='none';build();
+  var d=$('ds').value/100;dmat.uniforms.k.value.set(d,d*1.6);
+  frame();setTimeout(calib,3000);
+};
+})();
+</script>
+</body>
+</html>
