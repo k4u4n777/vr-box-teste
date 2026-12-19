@@ -49,20 +49,32 @@ var qh=new THREE.Quaternion(),V=new THREE.Vector3();
 var hl=null,vid=$('v'),hand=null,sph=[],bones=null,detMs=0,lastDet=0,lastVT=-1,busy=false,pinch=false;
 var CON=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 var HD=0.5,HW=2*HD*Math.tan(32.5*Math.PI/180),HH=HW*0.75;
+var errMsg=false,inVR=false,useHand=false,MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 async function startHand(){
-  busy=true;var s=$('st');
+  busy=true;errMsg=false;hl=null;var s=$('st'),log=[];
   try{
     s.textContent='Abrindo a câmera...';
     vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:320},height:{ideal:240}},audio:false});
     await vid.play();
-    s.textContent='Baixando o modelo da mão (precisa de internet)...';
-    var B='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
-    var mp=await import(B+'vision_bundle.mjs');
-    var fs=await mp.FilesetResolver.forVisionTasks(B+'wasm');
-    var mk=function(d){return mp.HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:1})};
-    try{hl=await mk('GPU')}catch(e){hl=await mk('CPU')}
-  }catch(e){hl=null;s.textContent='Mão indisponível: '+e;await new Promise(function(r){setTimeout(r,3000)})}
-  busy=false;
+    var VS=['0.10.14','0.10.21'];
+    for(var vi=0;vi<VS.length&&!hl;vi++){
+      var B='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@'+VS[vi]+'/';
+      try{
+        s.textContent='Baixando a biblioteca da mão ('+VS[vi]+')...';
+        var mp=await import(B+'vision_bundle.mjs');
+        var fs=await mp.FilesetResolver.forVisionTasks(B+'wasm');
+        for(var di=0;di<2&&!hl;di++){
+          var dn=di?'CPU':'GPU';
+          s.textContent='Criando o detector ('+dn+', '+VS[vi]+')...';
+          try{
+            hl=await mp.HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:MODEL,delegate:dn},runningMode:'VIDEO',numHands:1});
+          }catch(e){log.push(VS[vi]+' '+dn+': '+e)}
+        }
+      }catch(e){log.push(VS[vi]+': '+e)}
+    }
+    if(!hl)throw new Error(log.join(' | '));
+  }catch(e){hl=null;errMsg=true;s.textContent='Mão indisponível: '+e}
+  busy=false;return !!hl;
 }
 function makeHand(){
   hand=new THREE.Group();hand.visible=false;camera.add(hand);
@@ -74,7 +86,7 @@ function makeHand(){
   bones.frustumCulled=false;hand.add(bones);
 }
 function detect(){
-  if(!hl||vid.readyState<2||vid.currentTime===lastVT)return;
+  if(!hl||!useHand||vid.readyState<2||vid.currentTime===lastVT)return;
   var t=performance.now();if(t-lastDet<50)return;
   lastDet=t;lastVT=vid.currentTime;
   var r=hl.detectForVideo(vid,t);detMs=performance.now()-t;
@@ -139,6 +151,7 @@ function build(){
 addEventListener('resize',function(){if(renderer)renderer.setSize(innerWidth,innerHeight,false)});
 
 function frame(){
+  if(!inVR)return;
   requestAnimationFrame(frame);
   if(live()){
     raw();if(yawOff)qh.premultiply(yawOff).multiply(tiltInv);
@@ -175,6 +188,10 @@ addEventListener('pointermove',function(e){
 });
 addEventListener('pointerup',function(){drag=null});
 
+window.goBack=function(){
+  if(!inVR)return false;
+  inVR=false;$('intro').style.display='flex';return true;
+};
 $('cn').onclick=function(){if(window.Android)Android.connect()};
 
 var SAVED=['fa','sz','ds','nr','hd'];
@@ -193,17 +210,18 @@ function saveCfg(){
 }
 SAVED.forEach(function(k){$(k).addEventListener('change',saveCfg)});
 setInterval(function(){
-  if(renderer||busy)return;
+  if(inVR||busy||errMsg)return;
   $('st').textContent='Sensor: '+(live()?'recebendo dados':'sem dados')+(window.Android?'':' (abra esta página dentro do app VRTracker)');
 },500);
 $('go').onclick=async function(){
-  if($('hd').checked)await startHand();
+  useHand=$('hd').checked;
+  if(useHand&&!hl&&!(await startHand()))return;
   saveCfg();
   Rk.setFromAxisAngle(V.set(0,0,1),(+$('fa').value)*Math.PI/2);
   sz=$('sz').value/100;near=$('nr').value/100;
-  $('intro').style.display='none';build();
+  $('intro').style.display='none';if(!renderer)build();
   var d=$('ds').value/100;dmat.uniforms.k.value.set(d,d*1.6);
-  frame();setTimeout(calib,3000);
+  inVR=true;frame();setTimeout(calib,3000);
 };
 })();
 </script>
