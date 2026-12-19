@@ -6,10 +6,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
@@ -27,9 +29,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var serial: ImuSerial
     private val tracker = HeadTracker()
     private lateinit var hand: HandTracker
+    private val framePending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var fileCb: ValueCallback<Array<Uri>>? = null
     private var lastSend = 0L
 
     private val camPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        fileCb?.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        fileCb = null
+    }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -52,6 +61,11 @@ class MainActivity : ComponentActivity() {
         fun stopHand() {
             runOnUiThread { hand.stop() }
         }
+
+        @JavascriptInterface
+        fun setPass(on: Boolean) {
+            runOnUiThread { hand.setFrames(on) }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -71,6 +85,17 @@ class MainActivity : ComponentActivity() {
         web.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread { request.grant(request.resources) }
+            }
+
+            override fun onShowFileChooser(
+                w: WebView,
+                cb: ValueCallback<Array<Uri>>,
+                p: FileChooserParams
+            ): Boolean {
+                fileCb?.onReceiveValue(null)
+                fileCb = cb
+                picker.launch("video/*")
+                return true
             }
         }
         camPerm.launch(Manifest.permission.CAMERA)
@@ -93,7 +118,8 @@ class MainActivity : ComponentActivity() {
         hand = HandTracker(
             this,
             { m -> js("setHandStatus(" + JSONObject.quote(m) + ")") },
-            { l -> pushHands(l) }
+            { l -> pushHands(l) },
+            { b -> pushFrame(b) }
         )
 
         val filter = IntentFilter(ImuSerial.ACTION_USB_PERMISSION)
@@ -115,6 +141,11 @@ class MainActivity : ComponentActivity() {
 
     private fun js(code: String) {
         web.post { web.evaluateJavascript(code, null) }
+    }
+
+    private fun pushFrame(b64: String) {
+        if (!framePending.compareAndSet(false, true)) return
+        web.post { web.evaluateJavascript("setFrame('$b64')") { framePending.set(false) } }
     }
 
     private fun pushHands(l: List<FloatArray>) {
