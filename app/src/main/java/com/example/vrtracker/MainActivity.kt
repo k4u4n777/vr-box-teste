@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
         hand = HandTracker(
             this,
             { m -> js("setHandStatus(" + JSONObject.quote(m) + ")") },
-            { a -> pushHand(a) }
+            { l -> pushHands(l) }
         )
 
         val filter = IntentFilter(ImuSerial.ACTION_USB_PERMISSION)
@@ -117,17 +117,18 @@ class MainActivity : ComponentActivity() {
         web.post { web.evaluateJavascript(code, null) }
     }
 
-    private fun pushHand(a: FloatArray?) {
-        if (a == null) {
-            js("setHand(null)")
-        } else {
-            val sb = StringBuilder("setHand([")
+    private fun pushHands(l: List<FloatArray>) {
+        val sb = StringBuilder("setHands([")
+        for ((h, a) in l.withIndex()) {
+            if (h > 0) sb.append(',')
+            sb.append('[')
             for (i in a.indices) {
                 if (i > 0) sb.append(',')
                 sb.append(String.format(Locale.US, "%.4f", a[i]))
             }
-            js(sb.append("])").toString())
+            sb.append(']')
         }
+        js(sb.append("])").toString())
     }
 
     override fun onDestroy() {
