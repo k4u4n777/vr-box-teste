@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var web: WebView
     private lateinit var serial: ImuSerial
+    private val tracker = HeadTracker()
     private var lastSend = 0L
 
     private val camPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -63,7 +64,10 @@ class MainActivity : ComponentActivity() {
         web.loadUrl("file:///android_asset/vr.html")
         setContentView(web)
 
-        serial = ImuSerial(this) { q -> push(q) }
+        serial = ImuSerial(this) { q ->
+            tracker.onImu(q)
+            push(tracker.orientation())
+        }
 
         val filter = IntentFilter(ImuSerial.ACTION_USB_PERMISSION)
         if (Build.VERSION.SDK_INT >= 33) {
