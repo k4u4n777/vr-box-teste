@@ -1,5 +1,6 @@
 package com.example.vrtracker
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -8,8 +9,11 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -20,6 +24,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var serial: ImuSerial
     private var lastSend = 0L
+
+    private val camPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -45,7 +51,15 @@ class MainActivity : ComponentActivity() {
 
         web = WebView(this)
         web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
         web.addJavascriptInterface(Bridge(), "Android")
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread { request.grant(request.resources) }
+            }
+        }
+        camPerm.launch(Manifest.permission.CAMERA)
         web.loadUrl("file:///android_asset/vr.html")
         setContentView(web)
 
