@@ -19,12 +19,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.util.Locale
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var web: WebView
     private lateinit var serial: ImuSerial
     private val tracker = HeadTracker()
+    private lateinit var hand: HandTracker
     private var lastSend = 0L
 
     private val camPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -39,6 +41,16 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun connect() {
             runOnUiThread { serial.start() }
+        }
+
+        @JavascriptInterface
+        fun startHand() {
+            runOnUiThread { hand.start() }
+        }
+
+        @JavascriptInterface
+        fun stopHand() {
+            runOnUiThread { hand.stop() }
         }
     }
 
@@ -78,6 +90,12 @@ class MainActivity : ComponentActivity() {
             push(tracker.orientation())
         }
 
+        hand = HandTracker(
+            this,
+            { m -> js("setHandStatus(" + JSONObject.quote(m) + ")") },
+            { a -> pushHand(a) }
+        )
+
         val filter = IntentFilter(ImuSerial.ACTION_USB_PERMISSION)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -95,8 +113,26 @@ class MainActivity : ComponentActivity() {
         web.post { web.evaluateJavascript(js, null) }
     }
 
+    private fun js(code: String) {
+        web.post { web.evaluateJavascript(code, null) }
+    }
+
+    private fun pushHand(a: FloatArray?) {
+        if (a == null) {
+            js("setHand(null)")
+        } else {
+            val sb = StringBuilder("setHand([")
+            for (i in a.indices) {
+                if (i > 0) sb.append(',')
+                sb.append(String.format(Locale.US, "%.4f", a[i]))
+            }
+            js(sb.append("])").toString())
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        hand.stop()
         serial.stop()
         unregisterReceiver(usbReceiver)
         web.destroy()
