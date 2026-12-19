@@ -23,7 +23,7 @@ import kotlin.concurrent.thread
 class HandTracker(
     private val activity: ComponentActivity,
     private val onStatus: (String) -> Unit,
-    private val onHand: (FloatArray?) -> Unit
+    private val onHand: (List<FloatArray>) -> Unit
 ) {
     private var landmarker: HandLandmarker? = null
     private var provider: ProcessCameraProvider? = null
@@ -84,7 +84,7 @@ class HandTracker(
             val opts = HandLandmarker.HandLandmarkerOptions.builder()
                 .setBaseOptions(base)
                 .setRunningMode(RunningMode.VIDEO)
-                .setNumHands(1)
+                .setNumHands(2)
                 .build()
             return HandLandmarker.createFromOptions(activity, opts)
         }
@@ -129,18 +129,16 @@ class HandTracker(
                 bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
             }
             val res = lm.detectForVideo(BitmapImageBuilder(bmp).build(), SystemClock.uptimeMillis())
-            val hand = res.landmarks().firstOrNull()
-            if (hand == null) {
-                onHand(null)
-            } else {
+            val out = res.landmarks().map { hand ->
                 val a = FloatArray(63)
                 for (i in 0 until 21) {
                     a[i * 3] = hand[i].x()
                     a[i * 3 + 1] = hand[i].y()
                     a[i * 3 + 2] = hand[i].z()
                 }
-                onHand(a)
+                a
             }
+            onHand(out)
         } catch (e: Throwable) {
         } finally {
             img.close()
