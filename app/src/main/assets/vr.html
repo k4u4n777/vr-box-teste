@@ -27,11 +27,13 @@ button{align-self:flex-start;font:inherit;font-weight:600;padding:12px 22px;bord
 <label>Tamanho da imagem <input type="range" id="sz" min="55" max="100" value="95"></label>
 <label>Distorção da lente <input type="range" id="ds" min="0" max="50" value="25"></label>
 <label>Aproximar as imagens <input type="range" id="nr" min="0" max="25" value="15"></label>
+<label><input type="checkbox" id="hd"> Rastrear a mão com a câmera (precisa de internet)</label>
 <p id="st"></p>
 <button id="cn">Conectar sensor</button>
 <button id="go">Entrar no VR</button>
 <p>Dentro do VR, olhe para a frente: ele se centraliza sozinho depois de 3 segundos. Toque duas vezes na tela para centralizar de novo.</p>
 </div>
+<video id="v" playsinline muted style="position:fixed;width:1px;height:1px;opacity:0"></video>
 <canvas id="c"></canvas>
 <div id="dbg"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -43,6 +45,54 @@ var renderer,scene,camera,rt,qScene,qCam,dmat,Rk=new THREE.Quaternion();
 var CW=new THREE.Quaternion(-Math.SQRT1_2,0,0,Math.SQRT1_2);
 var M=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().set(0,0,-1,0,-1,0,0,0,0,1,0,0,0,0,0,1));
 var qh=new THREE.Quaternion(),V=new THREE.Vector3();
+
+var hl=null,vid=$('v'),hand=null,sph=[],bones=null,detMs=0,lastDet=0,lastVT=-1,busy=false,pinch=false;
+var CON=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+var HD=0.5,HW=2*HD*Math.tan(32.5*Math.PI/180),HH=HW*0.75;
+async function startHand(){
+  busy=true;var s=$('st');
+  try{
+    s.textContent='Abrindo a câmera...';
+    vid.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:320},height:{ideal:240}},audio:false});
+    await vid.play();
+    s.textContent='Baixando o modelo da mão (precisa de internet)...';
+    var B='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
+    var mp=await import(B+'vision_bundle.mjs');
+    var fs=await mp.FilesetResolver.forVisionTasks(B+'wasm');
+    var mk=function(d){return mp.HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:d},runningMode:'VIDEO',numHands:1})};
+    try{hl=await mk('GPU')}catch(e){hl=await mk('CPU')}
+  }catch(e){hl=null;s.textContent='Mão indisponível: '+e;await new Promise(function(r){setTimeout(r,3000)})}
+  busy=false;
+}
+function makeHand(){
+  hand=new THREE.Group();hand.visible=false;camera.add(hand);
+  var g=new THREE.SphereGeometry(0.008,8,6);
+  for(var i=0;i<21;i++){var m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xffffff}));sph.push(m);hand.add(m)}
+  var bg=new THREE.BufferGeometry();
+  bg.setAttribute('position',new THREE.BufferAttribute(new Float32Array(CON.length*6),3));
+  bones=new THREE.LineSegments(bg,new THREE.LineBasicMaterial({color:0x4fd1b8}));
+  bones.frustumCulled=false;hand.add(bones);
+}
+function detect(){
+  if(!hl||vid.readyState<2||vid.currentTime===lastVT)return;
+  var t=performance.now();if(t-lastDet<50)return;
+  lastDet=t;lastVT=vid.currentTime;
+  var r=hl.detectForVideo(vid,t);detMs=performance.now()-t;
+  var L=r.landmarks&&r.landmarks[0];
+  if(!L){hand.visible=false;return}
+  var P=bones.geometry.attributes.position,i,l;
+  for(i=0;i<21;i++){l=L[i];sph[i].position.set((l.x-0.5)*HW,-(l.y-0.5)*HH,-HD-l.z*HW)}
+  CON.forEach(function(c,k){
+    var a=sph[c[0]].position,b=sph[c[1]].position;
+    P.setXYZ(k*2,a.x,a.y,a.z);P.setXYZ(k*2+1,b.x,b.y,b.z);
+  });
+  P.needsUpdate=true;
+  var sc=sph[0].position.distanceTo(sph[9].position)||1;
+  pinch=sph[4].position.distanceTo(sph[8].position)<sc*0.3;
+  sph[4].material.color.set(pinch?0xff5533:0xffffff);
+  sph[8].material.color.set(pinch?0xff5533:0xffffff);
+  hand.visible=true;
+}
 
 window.setQuat=function(w,x,y,z){qs=[w,x,y,z];last=performance.now()};
 function live(){return qs&&performance.now()-last<1000}
@@ -67,6 +117,7 @@ function build(){
   scene=new THREE.Scene();scene.background=new THREE.Color(0x0f1b2d);
   camera=new THREE.PerspectiveCamera(90,1,0.05,100);
   camera.rotation.order='YXZ';camera.position.set(0,1.6,0);
+  scene.add(camera);makeHand();
   scene.add(new THREE.GridHelper(40,40,0x4fd1b8,0x24405c));
   var cols=[0xe76f51,0xf4a261,0xe9c46a,0x2a9d8f,0x4fd1b8,0x6a8dff,0xb388eb,0xef476f];
   var edge=new THREE.LineBasicMaterial({color:0x0f1b2d});
@@ -93,9 +144,10 @@ function frame(){
     raw();if(yawOff)qh.premultiply(yawOff).multiply(tiltInv);
     camera.quaternion.copy(qh);
   }else camera.rotation.set(dpitch,dyaw,0);
+  detect();
   if(++n%10===0){
     var e=new THREE.Euler().setFromQuaternion(camera.quaternion,'YXZ'),d=57.3;
-    $('dbg').textContent='cima '+(e.x*d).toFixed(0)+' giro '+(e.y*d).toFixed(0)+' incl '+(e.z*d).toFixed(0)+' | sensor '+(live()?'ok':'nao');
+    $('dbg').textContent='cima '+(e.x*d).toFixed(0)+' giro '+(e.y*d).toFixed(0)+' incl '+(e.z*d).toFixed(0)+' | sensor '+(live()?'ok':'nao')+' | mao '+(hl?detMs.toFixed(0)+'ms'+(pinch?' pinca':''):'off');
   }
   var w=innerWidth,h=innerHeight;
   renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.setViewport(0,0,w,h);renderer.clear();
@@ -125,10 +177,11 @@ addEventListener('pointerup',function(){drag=null});
 
 $('cn').onclick=function(){if(window.Android)Android.connect()};
 setInterval(function(){
-  if(renderer)return;
+  if(renderer||busy)return;
   $('st').textContent='Sensor: '+(live()?'recebendo dados':'sem dados')+(window.Android?'':' (abra esta página dentro do app VRTracker)');
 },500);
-$('go').onclick=function(){
+$('go').onclick=async function(){
+  if($('hd').checked)await startHand();
   Rk.setFromAxisAngle(V.set(0,0,1),(+$('fa').value)*Math.PI/2);
   sz=$('sz').value/100;near=$('nr').value/100;
   $('intro').style.display='none';build();
