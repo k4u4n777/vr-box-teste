@@ -176,12 +176,29 @@ addEventListener('pointermove',function(e){
 addEventListener('pointerup',function(){drag=null});
 
 $('cn').onclick=function(){if(window.Android)Android.connect()};
+
+var SAVED=['fa','sz','ds','nr','hd'];
+try{
+  var cfg=JSON.parse(localStorage.getItem('vrcfg')||'{}');
+  SAVED.forEach(function(k){
+    if(k in cfg){var e=$(k);if(e.type==='checkbox')e.checked=cfg[k];else e.value=cfg[k]}
+  });
+}catch(e){}
+function saveCfg(){
+  try{
+    var c={};
+    SAVED.forEach(function(k){var e=$(k);c[k]=e.type==='checkbox'?e.checked:e.value});
+    localStorage.setItem('vrcfg',JSON.stringify(c));
+  }catch(e){}
+}
+SAVED.forEach(function(k){$(k).addEventListener('change',saveCfg)});
 setInterval(function(){
   if(renderer||busy)return;
   $('st').textContent='Sensor: '+(live()?'recebendo dados':'sem dados')+(window.Android?'':' (abra esta página dentro do app VRTracker)');
 },500);
 $('go').onclick=async function(){
   if($('hd').checked)await startHand();
+  saveCfg();
   Rk.setFromAxisAngle(V.set(0,0,1),(+$('fa').value)*Math.PI/2);
   sz=$('sz').value/100;near=$('nr').value/100;
   $('intro').style.display='none';build();
