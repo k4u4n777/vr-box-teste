@@ -13,6 +13,7 @@ import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -63,6 +64,14 @@ class MainActivity : ComponentActivity() {
         camPerm.launch(Manifest.permission.CAMERA)
         web.loadUrl("file:///android_asset/vr.html")
         setContentView(web)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                web.evaluateJavascript("(window.goBack&&goBack())") { r ->
+                    if (r != "true") finish()
+                }
+            }
+        })
 
         serial = ImuSerial(this) { q ->
             tracker.onImu(q)
